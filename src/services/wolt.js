@@ -15,7 +15,7 @@ class ServiceError extends Error {
   }
 }
 
-async function post(path, body) {
+async function post(path, body, offlineCode = 'offline') {
   let res;
   try {
     res = await fetch(path, {
@@ -34,7 +34,7 @@ async function post(path, body) {
     // A non-JSON body means the /api function isn't there: a static preview,
     // or `npm run dev` instead of `vercel dev`.
     throw new ServiceError(
-      'offline',
+      offlineCode,
       'Servis nije dostupan na ovoj adresi. Radi na objavljenom sajtu.'
     );
   }
@@ -49,3 +49,5 @@ export const fetchDeliveryQuote = (address) => post('/api/wolt/quote', address);
 export const submitOrder = (payload) => post('/api/wolt/delivery', payload);
 export const reverseGeocode = (coords) => post('/api/geo/reverse', coords);
 export const sendOrder = (payload) => post('/api/orders/notify', payload);
+export const createPayment = (payload) =>
+  post('/api/payment/create', payload, 'paymentUnavailable');

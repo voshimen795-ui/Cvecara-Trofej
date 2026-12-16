@@ -6,13 +6,57 @@ import { DELIVERY_ZONES, SHOP, deliveryZone } from '../data/shop.js';
 import { formatPrice } from '../utils/format.js';
 import { useCart } from '../context/CartContext.jsx';
 import OrderReceipt from '../components/OrderReceipt.jsx';
-import { reverseGeocode, sendOrder } from '../services/wolt.js';
+import { createPayment, reverseGeocode, sendOrder } from '../services/wolt.js';
 import ScheduleFields from '../components/checkout/ScheduleFields.jsx';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import { useI18n } from '../i18n/index.jsx';
 
 const EMPTY_FORM = { name: '', phone: '', zone: '', street: '', city: SHOP.city, comment: '' };
 const EMPTY_SCHEDULE = { mode: 'dostava', date: '', time: '' };
+
+function createOrderId() {
+  const token =
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `CT-${token.toUpperCase()}`;
+}
+
+function submitGatewayForm(gatewayUrl, fields) {
+  if (
+    typeof gatewayUrl !== 'string' ||
+    !gatewayUrl ||
+    !fields ||
+    typeof fields !== 'object' ||
+    Array.isArray(fields)
+  ) {
+    throw new Error('Invalid payment gateway response.');
+  }
+
+  const paymentForm = document.createElement('form');
+  paymentForm.method = 'POST';
+  paymentForm.action = gatewayUrl;
+  paymentForm.hidden = true;
+
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      throw new Error('Invalid payment gateway response.');
+    }
+
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = key;
+    input.value = String(value);
+    paymentForm.appendChild(input);
+  }
+
+  document.body.appendChild(paymentForm);
+  try {
+    paymentForm.submit();
+  } catch (error) {
+    paymentForm.remove();
+    throw error;
+  }
+}
 
 export default function CheckoutPage() {
   const { items, subtotal, clearCart } = useCart();
@@ -21,7 +65,8 @@ export default function CheckoutPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [confirmed, setConfirmed] = useState(null);
   const [schedule, setSchedule] = useState(EMPTY_SCHEDULE);
-  const [busy, setBusy] = useState(null); // 'order' | 'locate'
+  const [paymentMethod, setPaymentMethod] = useState('standard');
+  const [busy, setBusy] = useState(null); // 'order' | 'payment' | 'locate'
   const [error, setError] = useState(null);
   const geo = useGeolocation();
   const [lookupFailed, setLookupFailed] = useState(false);
@@ -70,9 +115,9 @@ export default function CheckoutPage() {
   const placeOrder = async (event) => {
     event.preventDefault();
     setError(null);
-    setBusy('order');
+    setBusy(paymentMethod === 'card' ? 'payment' : 'order');
     try {
-      const result = await sendOrder({
+      const orderPayload = {
         customer: {
           name: form.name,
           phone: form.phone,
@@ -89,7 +134,20 @@ export default function CheckoutPage() {
           quantity: i.quantity,
         })),
         totals: { subtotal, delivery: deliveryFee, total },
-      });
+      };
+
+      if (paymentMethod === 'card') {
+        const orderId = createOrderId();
+        const payment = await createPayment({ orderId, amount: total });
+        try {
+          submitGatewayForm(payment?.gatewayUrl, payment?.fields);
+        } catch {
+          throw new Error(t('errors.paymentUnavailable'));
+        }
+        return;
+      }
+
+      const result = await sendOrder(orderPayload);
       // Snapshot the cart before clearing — the receipt renders from it.
       setConfirmed({ ...result, items, totals: { subtotal, delivery: deliveryFee, total } });
       clearCart();
@@ -274,6 +332,35 @@ export default function CheckoutPage() {
               <ScheduleFields value={schedule} onChange={setSchedule} />
             </div>
 
+            {!pickup && (
+              <fieldset className="space-y-2">
+                <legend className="mb-1.5 text-sm font-medium text-brand-dark">
+                  {t('checkout.paymentMethod')}
+                </legend>
+                <label className="flex items-center gap-2 text-sm text-brand-dark">
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="standard"
+                    checked={paymentMethod === 'standard'}
+                    onChange={() => setPaymentMethod('standard')}
+                    className="accent-brand-primary-dark"
+                  />
+                  {t('checkout.standardPayment')}
+                </label>
+                <label className="flex items-center gap-2 text-sm text-brand-dark">
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="card"
+                    checked={paymentMethod === 'card'}
+                    onChange={() => setPaymentMethod('card')}
+                    className="accent-brand-primary-dark"
+                  />
+                  {t('checkout.cardPayment')}
+                </label>
+              </fieldset>
+            )}
 
             {error && (
               <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -297,13 +384,13 @@ export default function CheckoutPage() {
                 disabled={!scheduled || busy !== null}
                 className="btn-primary w-full disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {busy === 'order' ? (
+                {busy === 'order' || busy === 'payment' ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    {t('checkout.sending')}
+                    {busy === 'payment' ? t('checkout.preparingPayment') : t('checkout.sending')}
                   </>
                 ) : (
-                  t('checkout.submit')
+                  paymentMethod === 'card' ? t('checkout.payByCard') : t('checkout.submit')
                 )}
               </button>
             )}
