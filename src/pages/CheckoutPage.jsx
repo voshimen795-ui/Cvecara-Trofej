@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, ChevronRight, Loader2, MapPin, Truck } from 'lucide-react';
 import ProductImage from '../components/ui/ProductImage.jsx';
@@ -10,6 +10,7 @@ import { createPayment, reverseGeocode, sendOrder } from '../services/wolt.js';
 import ScheduleFields from '../components/checkout/ScheduleFields.jsx';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import { useI18n } from '../i18n/index.jsx';
+import { normalizeGatewayUrl } from '../utils/normalizeGatewayUrl.js';
 
 const EMPTY_FORM = { name: '', phone: '', zone: '', street: '', city: SHOP.city, comment: '' };
 const EMPTY_SCHEDULE = { mode: 'dostava', date: '', time: '' };
@@ -21,49 +22,13 @@ function createOrderId() {
   return `CT-${token.toUpperCase()}`;
 }
 
-function submitGatewayForm(gatewayUrl, fields) {
-  if (
-    typeof gatewayUrl !== 'string' ||
-    !gatewayUrl ||
-    !fields ||
-    typeof fields !== 'object' ||
-    Array.isArray(fields)
-  ) {
-    throw new Error('Invalid payment gateway response.');
-  }
-
-  const paymentForm = document.createElement('form');
-  paymentForm.method = 'POST';
-  paymentForm.action = gatewayUrl;
-  paymentForm.hidden = true;
-
-  for (const [key, value] of Object.entries(fields)) {
-    if (typeof value !== 'string' && typeof value !== 'number') {
-      throw new Error('Invalid payment gateway response.');
-    }
-
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = key;
-    input.value = String(value);
-    paymentForm.appendChild(input);
-  }
-
-  document.body.appendChild(paymentForm);
-  try {
-    paymentForm.submit();
-  } catch (error) {
-    paymentForm.remove();
-    throw error;
-  }
-}
-
 export default function CheckoutPage() {
   const { items, subtotal, clearCart } = useCart();
   const { t, tp } = useI18n();
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [confirmed, setConfirmed] = useState(null);
+  const [gatewayPayment, setGatewayPayment] = useState(null);
   const [schedule, setSchedule] = useState(EMPTY_SCHEDULE);
   const [paymentMethod, setPaymentMethod] = useState('standard');
   const [busy, setBusy] = useState(null); // 'order' | 'payment' | 'locate'
@@ -140,7 +105,23 @@ export default function CheckoutPage() {
         const orderId = createOrderId();
         const payment = await createPayment({ orderId, amount: total });
         try {
-          submitGatewayForm(payment?.gatewayUrl, payment?.fields);
+          const cleanGatewayUrl = normalizeGatewayUrl(payment?.gatewayUrl);
+          const fields = payment?.fields;
+          if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+            throw new Error('Invalid payment gateway response.');
+          }
+          const entries = Object.entries(fields);
+          if (
+            entries.length === 0 ||
+            entries.some(
+              ([, value]) =>
+                typeof value !== 'string' &&
+                !(typeof value === 'number' && Number.isFinite(value))
+            )
+          ) {
+            throw new Error('Invalid payment gateway response.');
+          }
+          setGatewayPayment({ cleanGatewayUrl, fields });
         } catch {
           throw new Error(t('errors.paymentUnavailable'));
         }
@@ -157,6 +138,15 @@ export default function CheckoutPage() {
       setBusy(null);
     }
   };
+
+  if (gatewayPayment) {
+    return (
+      <GatewayPaymentForm
+        cleanGatewayUrl={gatewayPayment.cleanGatewayUrl}
+        fields={gatewayPayment.fields}
+      />
+    );
+  }
 
   // ── Confirmation ─────────────────────────────────────────────────────────
   if (confirmed) {
@@ -465,6 +455,26 @@ export default function CheckoutPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+function GatewayPaymentForm({ cleanGatewayUrl, fields }) {
+  const paymentForm = useRef(null);
+  const submitted = useRef(false);
+
+  useEffect(() => {
+    if (paymentForm.current && !submitted.current) {
+      submitted.current = true;
+      paymentForm.current.submit();
+    }
+  }, []);
+
+  return (
+    <form ref={paymentForm} method="POST" action={cleanGatewayUrl}>
+      {Object.entries(fields).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={String(value)} />
+      ))}
+    </form>
   );
 }
 

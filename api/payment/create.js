@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { normalizeGatewayUrl } from "../../src/utils/normalizeGatewayUrl.js";
 
 function formatPurchaseTime(date = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -54,8 +55,9 @@ export default async function handler(req, res) {
 
     const merchantId = process.env.RAIFFEISEN_MERCHANT_ID || "1732604";
     const terminalId = process.env.RAIFFEISEN_TERMINAL_ID || "E1732124";
-    const gatewayUrl =
-      process.env.RAIFFEISEN_GATEWAY_URL || "https://ecg.test.upc.ua/rbrs/pay";
+    const gatewayUrl = normalizeGatewayUrl(
+      process.env.RAIFFEISEN_GATEWAY_URL || "https://ecg.test.upc.ua/rbrs/pay"
+    );
     const currencyId = process.env.RAIFFEISEN_CURRENCY_ID || "941";
     const delay = "1";
     const purchaseTime = formatPurchaseTime();
