@@ -2,14 +2,19 @@ import crypto from "crypto";
 import { normalizeGatewayUrl } from "../../src/utils/normalizeGatewayUrl.js";
 
 function formatPurchaseTime(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, "0");
-  const yy = String(date.getFullYear()).slice(-2);
-  const mm = pad(date.getMonth() + 1);
-  const dd = pad(date.getDate());
-  const hh = pad(date.getHours());
-  const min = pad(date.getMinutes());
-  const ss = pad(date.getSeconds());
-  return `${yy}${mm}${dd}${hh}${min}${ss}`;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Belgrade",
+    year: "2-digit",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? "00";
+  return `${get("year")}${get("month")}${get("day")}${get("hour")}${get("minute")}${get("second")}`;
 }
 
 function buildSignString({
@@ -59,6 +64,7 @@ export default async function handler(req, res) {
       process.env.RAIFFEISEN_GATEWAY_URL || "https://ecg.test.upc.ua/rbrs/pay"
     );
     const currencyId = process.env.RAIFFEISEN_CURRENCY_ID || "941";
+    const locale = process.env.RAIFFEISEN_LOCALE || "RS";
     const delay = "1";
     const purchaseTime = formatPurchaseTime();
 
@@ -92,7 +98,7 @@ export default async function handler(req, res) {
         TerminalID: terminalId,
         TotalAmount: String(amount),
         Currency: String(currencyId),
-        locale: "RS",
+        Locale: locale,
         PurchaseTime: purchaseTime,
         OrderID: String(orderId),
         Delay: delay,
